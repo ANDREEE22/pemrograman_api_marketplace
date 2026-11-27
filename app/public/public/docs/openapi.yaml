@@ -1,0 +1,929 @@
+openapi: 3.0.3
+info:
+  title: API Marketplace UMKM Lokal
+  description: |
+    REST API marketplace sederhana untuk UMKM desa. Mencakup katalog produk, toko,
+    keranjang, checkout dengan Idempotency-Key, dan pembaruan status pesanan.
+
+    **Format respons**
+    - Sukses: `{ "data": ..., "meta": ... }`
+    - Error: `{ "error": { "code", "message", "details" } }`
+
+    **Autentikasi**: login lewat `POST /auth/login`, lalu kirim header
+    `Authorization: Bearer <token>` untuk endpoint privat.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Lingkungan lokal
+
+tags:
+  - name: Auth
+  - name: Toko
+  - name: Produk
+  - name: Keranjang
+  - name: Pesanan
+
+security: []
+
+paths:
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login dan dapatkan token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, example: penjual@test.com }
+                password: { type: string, example: password }
+      responses:
+        '200':
+          description: Login berhasil
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      token: { type: string, example: "2|RoPWwuygF11u9Ep1wfuRf42owr7GZqGQh02mV1xOc6de5503" }
+                      token_type: { type: string, example: Bearer }
+                      user: { $ref: '#/components/schemas/UserRingkas' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/InvalidCredentials'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Data pengguna yang sedang login
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Data pengguna
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/UserRingkas' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Cabut token yang sedang dipakai
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Logout berhasil, tanpa isi
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+  /toko:
+    get:
+      tags: [Toko]
+      summary: Daftar toko aktif
+      parameters:
+        - $ref: '#/components/parameters/Nama'
+        - name: urut
+          in: query
+          schema:
+            type: string
+            enum: [nama, -nama, created_at, -created_at]
+            default: -created_at
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Daftar toko
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Toko' }
+                  meta: { $ref: '#/components/schemas/Paginasi' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    post:
+      tags: [Toko]
+      summary: Buat toko (penjual, satu toko per akun)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nama, alamat]
+              properties:
+                nama: { type: string, maxLength: 100, example: Toko Sumber Rasa }
+                alamat: { type: string, maxLength: 500, example: Cikarang, Jawa Barat }
+            example:
+              nama: Toko Sumber Rasa
+              alamat: Cikarang, Jawa Barat
+      responses:
+        '201':
+          description: Toko dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Toko' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /toko/{toko}:
+    parameters:
+      - $ref: '#/components/parameters/TokoId'
+    get:
+      tags: [Toko]
+      summary: Detail toko
+      responses:
+        '200':
+          description: Detail toko
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Toko' }
+                  meta: { nullable: true, example: null }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      tags: [Toko]
+      summary: Ubah toko (pemilik atau admin)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nama: { type: string, maxLength: 100 }
+                alamat: { type: string, maxLength: 500 }
+                status: { type: string, enum: [aktif, nonaktif] }
+            example:
+              alamat: Cikarang Pusat, Jawa Barat
+      responses:
+        '200':
+          description: Toko diubah
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Toko' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    delete:
+      tags: [Toko]
+      summary: Hapus toko (pemilik atau admin)
+      description: Ditolak dengan 409 jika toko sudah memiliki riwayat pesanan.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Toko dihapus
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /produk:
+    get:
+      tags: [Produk]
+      summary: Katalog produk aktif
+      parameters:
+        - $ref: '#/components/parameters/Nama'
+        - name: kategori
+          in: query
+          description: Slug kategori, misalnya `makanan`
+          schema: { type: string, example: makanan }
+        - name: harga_min
+          in: query
+          schema: { type: integer, minimum: 0, example: 10000 }
+        - name: harga_max
+          in: query
+          schema: { type: integer, minimum: 0, example: 30000 }
+        - name: urut
+          in: query
+          schema:
+            type: string
+            enum: [nama, -nama, harga, -harga, created_at, -created_at]
+            default: -created_at
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Daftar produk
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Produk' }
+                  meta: { $ref: '#/components/schemas/Paginasi' }
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    post:
+      tags: [Produk]
+      summary: Tambah produk ke toko sendiri (penjual)
+      description: Stok awal dicatat di `stok_mutasi` dengan alasan `penyesuaian`.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nama, harga, stok]
+              properties:
+                nama: { type: string, maxLength: 150, example: Kerupuk Udang }
+                deskripsi: { type: string, maxLength: 2000, nullable: true }
+                harga: { type: integer, minimum: 0, example: 12000 }
+                stok: { type: integer, minimum: 0, example: 15 }
+                kategori_ids:
+                  type: array
+                  items: { type: integer }
+                  example: [1]
+            example:
+              nama: Kerupuk Udang
+              deskripsi: Kerupuk udang renyah khas Cikarang
+              harga: 12000
+              stok: 15
+              kategori_ids: [1]
+      responses:
+        '201':
+          description: Produk dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Produk' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /produk/{produk}:
+    parameters:
+      - $ref: '#/components/parameters/ProdukId'
+    get:
+      tags: [Produk]
+      summary: Detail produk aktif
+      responses:
+        '200':
+          description: Detail produk
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Produk' }
+                  meta: { nullable: true, example: null }
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      tags: [Produk]
+      summary: Ubah produk (pemilik atau admin)
+      description: |
+        Stok tidak dapat diubah lewat endpoint ini. Stok hanya berubah lewat checkout
+        dan pembatalan pesanan, agar setiap perubahan tercatat di `stok_mutasi`.
+        Jika field `stok` dikirim, field itu diabaikan.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nama: { type: string, maxLength: 150 }
+                deskripsi: { type: string, maxLength: 2000, nullable: true }
+                harga: { type: integer, minimum: 0 }
+                status: { type: string, enum: [aktif, nonaktif] }
+                kategori_ids:
+                  type: array
+                  items: { type: integer }
+            example:
+              deskripsi: Keripik singkong pedas, dibuat tanpa pengawet
+              harga: 16000
+              kategori_ids: [1]
+      responses:
+        '200':
+          description: Produk diubah
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Produk' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    delete:
+      tags: [Produk]
+      summary: Hapus produk (soft delete, pemilik atau admin)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Produk dihapus
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /keranjang:
+    get:
+      tags: [Keranjang]
+      summary: Isi keranjang pembeli
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Isi keranjang
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Keranjang' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /keranjang/item:
+    post:
+      tags: [Keranjang]
+      summary: Tambah produk ke keranjang
+      description: Jumlah yang sama digabungkan dengan item yang sudah ada, dan dibatasi oleh stok.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [produk_id, jumlah]
+              properties:
+                produk_id: { type: integer, example: 1 }
+                jumlah: { type: integer, minimum: 1, maximum: 99, example: 2 }
+            example:
+              produk_id: 1
+              jumlah: 2
+      responses:
+        '201':
+          description: Item ditambahkan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Keranjang' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /keranjang/item/{item}:
+    parameters:
+      - name: item
+        in: path
+        required: true
+        schema: { type: integer, example: 1 }
+    patch:
+      tags: [Keranjang]
+      summary: Ubah jumlah item di keranjang
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jumlah]
+              properties:
+                jumlah: { type: integer, minimum: 1, maximum: 99 }
+            example:
+              jumlah: 3
+      responses:
+        '200':
+          description: Jumlah diubah
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Keranjang' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    delete:
+      tags: [Keranjang]
+      summary: Hapus item dari keranjang
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Item dihapus
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /pesanan:
+    get:
+      tags: [Pesanan]
+      summary: Daftar pesanan (pembeli melihat miliknya, penjual melihat tokonya)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [menunggu, diproses, dikirim, selesai, dibatalkan]
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Daftar pesanan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Pesanan' }
+                  meta: { $ref: '#/components/schemas/Paginasi' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+    post:
+      tags: [Pesanan]
+      summary: Checkout keranjang (pembeli)
+      description: |
+        Membuat satu pesanan per toko dari isi keranjang. Stok dikurangi secara atomik.
+        Header `Idempotency-Key` wajib. Mengirim ulang kunci yang sama dengan body yang sama
+        mengembalikan respons tersimpan tanpa membuat pesanan baru.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Kunci unik per permintaan checkout, maksimal 255 karakter.
+          schema: { type: string, maxLength: 255, example: 6f1e2d8a-3b1c-4e5f-9a7b-2c3d4e5f6a7b }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [alamat_pengiriman]
+              properties:
+                alamat_pengiriman: { type: string, maxLength: 500, example: Cikarang }
+            example:
+              alamat_pengiriman: Cikarang
+      responses:
+        '201':
+          description: |
+            Pesanan dibuat. `data` berisi array, satu elemen per toko. Respons yang sama
+            juga dikembalikan untuk pengiriman ulang dengan kunci dan body yang sama.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/Pesanan' }
+                  meta: { nullable: true, example: null }
+              example:
+                data:
+                  - id: 1
+                    nomor_pesanan: INV-20261127-BDMPRT
+                    user_id: 4
+                    toko_id: 1
+                    status: menunggu
+                    total_harga: 25000
+                    alamat_pengiriman: Cikarang
+                    no_resi: null
+                    created_at: "2026-11-27T12:41:08.737Z"
+                    updated_at: "2026-11-27T12:41:08.737Z"
+                    item:
+                      - id: 1
+                        pesanan_id: 1
+                        produk_id: 2
+                        nama_produk: Sirup Jahe Merah
+                        harga_satuan: 25000
+                        jumlah: 1
+                        subtotal: 25000
+                meta: null
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: |
+            Stok tidak mencukupi (`CONFLICT`, dengan detail per produk), atau permintaan
+            dengan kunci yang sama masih diproses (`IDEMPOTENCY_IN_PROGRESS`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                stokKurang:
+                  summary: Stok tidak mencukupi
+                  value:
+                    error:
+                      code: CONFLICT
+                      message: Stok tidak mencukupi atau produk tidak tersedia.
+                      details:
+                        - produk_id: 2
+                          nama: Sirup Jahe Merah
+                          diminta: 1
+                          tersedia: 0
+                sedangDiproses:
+                  summary: Kunci sama masih diproses
+                  value:
+                    error:
+                      code: IDEMPOTENCY_IN_PROGRESS
+                      message: Permintaan dengan kunci ini sedang diproses.
+                      details: null
+        '422':
+          description: |
+            Validasi gagal, keranjang kosong, atau `Idempotency-Key` dipakai untuk body
+            yang berbeda (`IDEMPOTENCY_KEY_REUSED`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              examples:
+                keranjangKosong:
+                  summary: Keranjang kosong
+                  value:
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Keranjang kosong.
+                      details: null
+                kunciDipakaiUlang:
+                  summary: Kunci dipakai untuk body berbeda
+                  value:
+                    error:
+                      code: IDEMPOTENCY_KEY_REUSED
+                      message: Idempotency-Key ini sudah dipakai untuk permintaan yang berbeda.
+                      details: null
+                headerHilang:
+                  summary: Header Idempotency-Key tidak dikirim
+                  value:
+                    error:
+                      code: VALIDATION_ERROR
+                      message: Data tidak valid.
+                      details:
+                        Idempotency-Key:
+                          - Header Idempotency-Key wajib diisi (maksimal 255 karakter).
+
+  /pesanan/{pesanan}:
+    parameters:
+      - $ref: '#/components/parameters/PesananId'
+    get:
+      tags: [Pesanan]
+      summary: Detail pesanan
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Detail pesanan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Pesanan' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    patch:
+      tags: [Pesanan]
+      summary: Ubah status pesanan
+      description: |
+        Transisi yang diizinkan: `menunggu` → `diproses` atau `dibatalkan`;
+        `diproses` → `dikirim`; `dikirim` → `selesai`.
+        Pembatalan mengembalikan stok. Penjual memproses, mengirim, dan menyelesaikan.
+        Pembeli hanya boleh membatalkan. Admin boleh semua.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [diproses, dikirim, selesai, dibatalkan]
+                no_resi:
+                  type: string
+                  maxLength: 100
+                  nullable: true
+                  example: JNE123456
+            example:
+              status: dikirim
+              no_resi: JNE123456
+      responses:
+        '200':
+          description: Status diubah
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { $ref: '#/components/schemas/Pesanan' }
+                  meta: { nullable: true, example: null }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum token
+
+  parameters:
+    Nama:
+      name: nama
+      in: query
+      description: Pencarian sebagian nama
+      schema: { type: string, maxLength: 100, example: Keripik }
+    PerPage:
+      name: per_page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 50, default: 10 }
+    TokoId:
+      name: toko
+      in: path
+      required: true
+      schema: { type: integer, example: 1 }
+    ProdukId:
+      name: produk
+      in: path
+      required: true
+      schema: { type: integer, example: 1 }
+    PesananId:
+      name: pesanan
+      in: path
+      required: true
+      schema: { type: integer, example: 1 }
+
+  responses:
+    Unauthenticated:
+      description: Token tidak ada atau tidak valid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: UNAUTHENTICATED, message: Token tidak valid atau tidak ada., details: null }
+    InvalidCredentials:
+      description: Email atau password salah
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: INVALID_CREDENTIALS, message: Email atau password salah., details: null }
+    Forbidden:
+      description: Peran atau kepemilikan tidak sesuai
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: FORBIDDEN, message: Anda tidak memiliki akses., details: null }
+    NotFound:
+      description: Data tidak ditemukan
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error: { code: NOT_FOUND, message: Data tidak ditemukan., details: null }
+    Conflict:
+      description: Konflik dengan keadaan data saat ini
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error:
+              code: CONFLICT
+              message: Akun ini sudah memiliki toko.
+              details: null
+    ValidationError:
+      description: Input tidak valid, pesan per field
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Data tidak valid.
+              details:
+                nama:
+                  - The nama field is required.
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string, example: Data tidak valid. }
+            details:
+              nullable: true
+              description: Null, objek pesan per field (422), atau array detail per produk (409)
+              example: null
+
+    Paginasi:
+      type: object
+      nullable: true
+      properties:
+        current_page: { type: integer, example: 1 }
+        per_page: { type: integer, example: 10 }
+        total: { type: integer, example: 2 }
+        last_page: { type: integer, example: 1 }
+
+    UserRingkas:
+      type: object
+      properties:
+        id: { type: integer, example: 2 }
+        nama: { type: string, example: Penjual Uji }
+        email: { type: string, format: email, example: penjual@test.com }
+        role: { type: string, enum: [pembeli, penjual, admin], example: penjual }
+
+    Toko:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        user_id: { type: integer, example: 2 }
+        nama: { type: string, example: Toko Sumber Rasa }
+        slug: { type: string, example: toko-sumber-rasa }
+        alamat: { type: string, example: Cikarang, Jawa Barat }
+        status: { type: string, enum: [aktif, nonaktif], example: aktif }
+        created_at: { type: string, format: date-time, example: "2026-11-27T12:41:08.724Z" }
+        updated_at: { type: string, format: date-time, example: "2026-11-27T12:41:08.724Z" }
+
+    Kategori:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        nama: { type: string, example: Makanan }
+        slug: { type: string, example: makanan }
+
+    TokoRingkas:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        nama: { type: string, example: Toko Sumber Rasa }
+        slug: { type: string, example: toko-sumber-rasa }
+
+    Produk:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        toko_id: { type: integer, example: 1 }
+        nama: { type: string, example: Keripik Singkong Pedas }
+        slug: { type: string, example: keripik-singkong-pedas }
+        deskripsi: { type: string, nullable: true, example: Keripik singkong pedas, dibuat tanpa pengawet }
+        harga: { type: integer, description: Rupiah tanpa desimal, example: 15000 }
+        stok: { type: integer, minimum: 0, example: 20 }
+        version: { type: integer, example: 2 }
+        status: { type: string, enum: [aktif, nonaktif], example: aktif }
+        kategori:
+          type: array
+          items: { $ref: '#/components/schemas/Kategori' }
+        toko: { $ref: '#/components/schemas/TokoRingkas' }
+
+    KeranjangItem:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        produk_id: { type: integer, example: 1 }
+        nama: { type: string, example: Keripik Singkong Pedas }
+        harga: { type: integer, example: 15000 }
+        jumlah: { type: integer, example: 2 }
+        subtotal: { type: integer, example: 30000 }
+
+    Keranjang:
+      type: object
+      properties:
+        item:
+          type: array
+          items: { $ref: '#/components/schemas/KeranjangItem' }
+        total: { type: integer, example: 30000 }
+
+    PesananItem:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        pesanan_id: { type: integer, example: 1 }
+        produk_id: { type: integer, example: 2 }
+        nama_produk: { type: string, description: Snapshot nama saat checkout, example: Sirup Jahe Merah }
+        harga_satuan: { type: integer, description: Snapshot harga saat checkout, example: 25000 }
+        jumlah: { type: integer, example: 1 }
+        subtotal: { type: integer, example: 25000 }
+
+    Pesanan:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        nomor_pesanan: { type: string, example: INV-20261127-BDMPRT }
+        user_id: { type: integer, example: 4 }
+        toko_id: { type: integer, example: 1 }
+        status: { type: string, enum: [menunggu, diproses, dikirim, selesai, dibatalkan], example: menunggu }
+        total_harga: { type: integer, example: 25000 }
+        alamat_pengiriman: { type: string, example: Cikarang }
+        no_resi: { type: string, nullable: true, example: null }
+        created_at: { type: string, format: date-time, example: "2026-11-27T12:41:08.737Z" }
+        updated_at: { type: string, format: date-time, example: "2026-11-27T12:41:08.737Z" }
+        item:
+          type: array
+          items: { $ref: '#/components/schemas/PesananItem' }
